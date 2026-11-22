@@ -63,7 +63,7 @@ repository root with `.venv/bin/python -m pip install -e .`.
 Run a two-page preview from the repository root using a new output directory.
 
 ```sh
-.venv/bin/python src/signal_peptide_prediction/collect_uniprot.py \
+.venv/bin/python scripts/collect_uniprot.py \
   --max-pages 2 --output-dir data/processed/my_uniprot_preview
 ```
 
@@ -76,6 +76,28 @@ Both classes have a TSV joined by accession to a FASTA of full sequences.
 Both class branches start from the last shared count. `run.json` records the
 query, release, and collection size for live API runs.
 
+## Data preparation
+
+Run dataset preparation from the repository root after collecting the full UniProt dataset.
+The script uses MMseqs2 from the current Python environment or from `PATH`.
+Release `18-8cc5c` was tested with the settings below.
+
+```sh
+.venv/bin/python scripts/prepare_data.py
+```
+
+MMseqs2 clusters the two classes separately with connected components, 30%
+sequence identity, and 40% coverage of both sequences. The script keeps one
+representative per cluster and splits each class 80/20 using seed `42`. It
+assigns folds 1–5 within the training set.
+
+`data/processed/prepared/` contains `training.tsv`, `benchmark.tsv`, and a
+matching FASTA for each. The benchmark rows have an empty `cv_fold` field.
+The `clusters/` subdirectory holds the representative sequences and annotations
+along with the original MMseqs2 membership tables. `run.json` records the
+cluster counts, software version, split settings, and fold sizes. Use
+`--output-dir` with a new directory to rerun the preparation.
+
 ## Planned methods
 
 - von Heijne position-specific scoring method
@@ -86,8 +108,8 @@ query, release, and collection size for live API runs.
 
 -  — raw and processed biological data
 -  — exploratory analysis
--  — reusable Python source code
--  — executable workflows
+- `src/signal_peptide_prediction/` contains the Python implementation.
+- `scripts/` contains the command-line entry points.
 -  — automated tests
 -  — figures and tables
 -  — scientific project report
