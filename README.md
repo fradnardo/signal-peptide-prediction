@@ -98,9 +98,54 @@ along with the original MMseqs2 membership tables. `run.json` records the
 cluster counts, software version, split settings, and fold sizes. Use
 `--output-dir` with a new directory to rerun the preparation.
 
+## Dataset analysis
+
+Run the analysis from the repository root after dataset preparation. WebLogo
+uses Ghostscript to render the cleavage-site figures. On macOS, install it
+with `brew install ghostscript`.
+
+```sh
+.venv/bin/python scripts/analyze_data.py
+```
+
+`data/processed/analysis/` contains separate training and benchmark figures
+for protein lengths by class, signal peptide lengths, amino acid composition,
+taxonomy, and cleavage-site logos. Each logo uses the 13 residues immediately
+before the cut and the first two after it. The aligned windows are saved as FASTA.
+
+`summary.json` records the underlying counts and length statistics. The
+composition reference is the complete Swiss-Prot release `2026_04`.
+Taxonomy counts group scientific names by dropping explicit strain, isolate,
+subspecies, and variety qualifiers. The figures show the ten most represented
+species and the summary includes every group.
+[Swiss-Prot release statistics](https://web.expasy.org/docs/relnotes/relstat.html)
+
+## Von Heijne classifier
+
+Run the classifier after dataset preparation.
+
+```sh
+.venv/bin/python scripts/train_von_heijne.py
+```
+
+The classifier adds one pseudocount to each residue and position in the
+`−13…−1, +1…+2` cleavage window. Each weight is the natural log of the
+resulting residue probability divided by its Swiss-Prot frequency. The
+protein-level score is the maximum sum of weights over the complete
+15-residue windows in its first 90 residues.
+
+Each run fits the matrix on three folds and chooses the threshold that
+maximizes F1 on the next validation fold. The remaining fold provides one
+test prediction per protein. The cross-validation report summarizes
+precision, recall, accuracy, MCC, and F1 across the five test folds as mean
+and standard error.
+
+`data/processed/models/von_heijne_cv/` contains the fitted weights, validation
+curves, test predictions, metrics, and a plot of the threshold choice for
+the first run. Use `--output-dir` with a new directory to rerun.
+
 ## Planned methods
 
-- von Heijne position-specific scoring method
 - Support Vector Machine
 - optional additional predictive approaches
 
