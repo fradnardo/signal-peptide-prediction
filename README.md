@@ -2,8 +2,30 @@
 
 Detects secretory signal peptides in eukaryotic protein sequences and
 compares a von Heijne scoring matrix with an RBF Support Vector Machine.
-The pipeline starts from reviewed UniProtKB entries and evaluates both
-models on a shared held-out benchmark.
+The pipeline starts from reviewed UniProtKB entries. An optional 1D CNN
+extends the comparison on the same held-out benchmark.
+
+## Try the offline demo
+
+From a fresh clone with Python 3.12, run the demo and its smoke test.
+
+```sh
+python3 scripts/demo.py
+python3 -m unittest discover -s tests
+```
+
+The demo fits a von Heijne matrix on the bundled toy examples, chooses its
+threshold on separate toy examples, and scores two query proteins.
+The TSV shows each score, the threshold, and the one-based position of the
+last signal peptide residue for positive calls. The toy examples illustrate
+the scoring workflow. The scientific results come from the UniProt benchmark
+below. The demo uses only the Python standard library and local files.
+
+Pass a FASTA path to score your own records with the toy matrix.
+
+```sh
+python3 scripts/demo.py examples/demo/queries.fasta
+```
 
 ## Results
 
@@ -12,21 +34,23 @@ set contained 8,769 proteins and the benchmark contained 2,192 proteins
 (220 positives and 1,972 negatives). All model settings were selected using
 the training set.
 
-| Held-out benchmark | Von Heijne | SVM |
-| --- | ---: | ---: |
-| MCC | 0.6891 | **0.8131** |
-| F1 | 0.7121 | **0.8318** |
-| Precision | 0.8011 | **0.8318** |
-| Recall | 0.6409 | **0.8318** |
-| Accuracy | 0.9480 | **0.9662** |
-| False positives | 35 | 37 |
-| False negatives | 79 | 37 |
+| Held-out benchmark | Von Heijne | SVM | 1D CNN |
+| --- | ---: | ---: | ---: |
+| MCC | 0.6891 | **0.8131** | 0.7255 |
+| F1 | 0.7121 | **0.8318** | 0.7467 |
+| Precision | 0.8011 | **0.8318** | 0.6426 |
+| Recall | 0.6409 | 0.8318 | **0.8909** |
+| Accuracy | 0.9480 | **0.9662** | 0.9393 |
+| False positives | 35 | 37 | 109 |
+| False negatives | 79 | 37 | 24 |
 
 Five-fold training cross-validation gave mean MCC values of 0.6770 ± 0.0129
 for von Heijne and 0.8095 ± 0.0133 for the SVM. The uncertainty values are
 standard errors across the five fold scores.
 
 ### Error analysis
+
+The analyses in this section focus on the two baseline models.
 
 The SVM recovered 60 benchmark positives missed by von Heijne and missed
 18 that von Heijne detected.
@@ -273,9 +297,37 @@ earlier evaluation on the same held-out set used a threshold from pooled
 training-fold scores. The command writes a JSON report and paired predictions to
 `data/processed/models/benchmark/`.
 
+## Optional 1D CNN
+
+Run the CNN on CPU after preparing the data.
+
+```sh
+.venv/bin/python -m pip install -e '.[cnn]'
+.venv/bin/python scripts/train_cnn.py
+```
+
+The CNN one-hot encodes the first 90 residues and applies two 1D
+convolutions with masked max pooling. It predicts signal peptide presence
+for each protein. Class-weighted binary cross-entropy accounts for the
+imbalance in the fit data.
+
+The first fit uses folds 1–4. Fold 5 selects the epoch with the lowest
+validation loss and the score threshold with the highest F1 at that epoch.
+The model then trains from scratch on all five folds for the selected
+number of epochs before scoring the benchmark with the fixed threshold.
+`data/processed/models/cnn_benchmark/` contains the settings, validation
+history, benchmark metrics, and one prediction per protein.
+
+The CNN recovered more benchmark positives than the SVM and produced more
+false positives. It misclassified 87 of the 160 negatives with an early
+transmembrane region (54.4%), compared with 24 for the SVM and 21 for von
+Heijne. This comparison is exploratory because the CNN was evaluated after
+the original benchmark error analysis.
+
 ## Repository structure
 
 - `src/signal_peptide_prediction/` contains the Python implementation.
 - `scripts/` contains the command-line entry points.
+- `examples/demo/` and `tests/` contain the toy FASTA data and offline smoke tests.
 - `pyproject.toml` declares the Python dependencies.
 - `data/processed/` holds generated datasets, figures, and reports. Git ignores it.

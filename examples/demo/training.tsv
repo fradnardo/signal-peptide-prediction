@@ -1,0 +1,8 @@
+accession	protein_length	label	cv_fold	cleavage_after
+fit_positive_1	32	positive	1	16
+fit_positive_2	32	positive	1	16
+fit_positive_3	32	positive	1	16
+validation_negative_1	32	negative	5	""
+validation_negative_2	32	negative	5	""
+validation_positive	32	positive	5	16
+validation_negative_3	32	negative	5	""
