@@ -2,81 +2,31 @@
 
 import argparse
 import json
-from dataclasses import dataclass
 from itertools import groupby
-from math import sqrt
 from pathlib import Path
-from statistics import mean, stdev
 from tempfile import TemporaryDirectory
 
 from .cleavage import RESIDUE_POSITIONS, cleavage_window
-from .prepare_data import FOLD_COUNT, read_fasta, read_tsv, write_tsv
+from .metrics import classification_metrics, summarize_metrics
+from .prepare_data import FOLD_COUNT, write_tsv
 from .swissprot import SWISSPROT_RELEASE, SWISSPROT_SOURCE
+from .training_data import load_training
 from .von_heijne import PSEUDOCOUNT, SCAN_RESIDUES, best_candidate, fit_matrix
 
 
-METRICS = ("precision", "recall", "accuracy", "mcc", "f1")
+def fit_training_matrix(proteins):
+    windows = [
+        cleavage_window(protein.sequence.upper(), protein.cleavage_after)
+        for protein in proteins if protein.positive
+    ]
+    matrix, details = fit_matrix(windows)
+    return matrix, details, len(windows)
 
 
-@dataclass(frozen=True)
-class Protein:
-    accession: str
-    sequence: str
-    label: str
-    fold: int
-    cleavage_after: int | None
-
-    @property
-    def positive(self):
-        return self.label == "positive"
-
-
-def load_training(input_dir):
-    columns = ("accession", "protein_length", "label", "cv_fold", "cleavage_after")
-    annotations = read_tsv(input_dir / "training.tsv", columns)
-    sequences = read_fasta(input_dir / "training.fasta")
-    if annotations.keys() != sequences.keys():
-        raise ValueError("The training FASTA and TSV have different accessions.")
-
-    folds = {fold: [] for fold in range(1, FOLD_COUNT + 1)}
-    for accession, row in annotations.items():
-        label = row["label"]
-        sequence = sequences[accession]
-        fold = int(row["cv_fold"])
-        if fold not in folds or label not in ("positive", "negative"):
-            raise ValueError(f"Invalid fold or label for {accession}")
-        if int(row["protein_length"]) != len(sequence):
-            raise ValueError(f"Sequence length mismatch for {accession}")
-        cut = int(row["cleavage_after"]) if row["cleavage_after"] else None
-        if label == "positive":
-            if cut is None or cleavage_window(sequence, cut) is None:
-                raise ValueError(f"Missing or incomplete cleavage window for {accession}")
-        elif cut is not None:
-            raise ValueError(f"Negative protein has a cleavage annotation: {accession}")
-        folds[fold].append(Protein(accession, sequence, label, fold, cut))
-
-    for fold, proteins in folds.items():
-        if {protein.label for protein in proteins} != {"positive", "negative"}:
-            raise ValueError(f"Fold {fold} needs both positive and negative proteins.")
-    return folds
-
-
-def classification_metrics(tp, fp, fn, tn):
-    denominator = sqrt((tp + fp) * (tp + fn) * (tn + fp) * (tn + fn))
-    return {
-        "precision": tp / (tp + fp) if tp + fp else 0.0,
-        "recall": tp / (tp + fn) if tp + fn else 0.0,
-        "accuracy": (tp + tn) / (tp + fp + fn + tn),
-        "mcc": (tp * tn - fp * fn) / denominator if denominator else 0.0,
-        "f1": 2 * tp / (2 * tp + fp + fn) if 2 * tp + fp + fn else 0.0,
-    }
-
-
-def validation_curve(proteins, matrix):
-    scored = [(best_candidate(protein.sequence, matrix)[0], protein.positive) for protein in proteins]
+def threshold_curve(scored):
     ranked = sorted(scored, key=lambda row: row[0], reverse=True)
-    positives = sum(protein.positive for protein in proteins)
-    negatives = len(proteins) - positives
+    positives = sum(positive for _, positive in ranked)
+    negatives = len(ranked) - positives
     tp = fp = 0
     curve = []
 
@@ -95,6 +45,10 @@ def validation_curve(proteins, matrix):
     # Equally good F1 scores favor the stricter (higher) threshold.
     best = max(curve, key=lambda point: (point["f1"], point["threshold"]))
     return curve, best
+
+
+def validation_curve(proteins, matrix):
+    return threshold_curve((best_candidate(protein.sequence, matrix)[0], protein.positive) for protein in proteins)
 
 
 def evaluate_test(proteins, matrix, threshold):
@@ -151,11 +105,8 @@ def cross_validate(folds, output):
     for test_fold in folds:
         validation_fold = test_fold % FOLD_COUNT + 1
         fit_folds = [fold for fold in folds if fold not in (test_fold, validation_fold)]
-        windows = [
-            cleavage_window(protein.sequence.upper(), protein.cleavage_after)
-            for fold in fit_folds for protein in folds[fold] if protein.positive
-        ]
-        matrix, fit_details = fit_matrix(windows)
+        fit_proteins = [protein for fold in fit_folds for protein in folds[fold]]
+        matrix, fit_details, window_count = fit_training_matrix(fit_proteins)
         curve, best = validation_curve(folds[validation_fold], matrix)
         test_predictions, test_metrics = evaluate_test(folds[test_fold], matrix, best["threshold"])
         weights.extend({"test_fold": test_fold, **cell} for cell in fit_details)
@@ -163,7 +114,7 @@ def cross_validate(folds, output):
         predictions.extend(test_predictions)
         runs.append({
             "fit_folds": fit_folds, "validation_fold": validation_fold, "test_fold": test_fold,
-            "matrix_windows": len(windows), "validation": best, "test": test_metrics,
+            "matrix_windows": window_count, "validation": best, "test": test_metrics,
         })
         if test_fold == 1:
             plot_first_validation(output, curve, best, validation_fold)
@@ -177,10 +128,7 @@ def cross_validate(folds, output):
     write_tsv(output / "weights.tsv", weights, tuple(weights[0]))
     write_tsv(output / "validation_curves.tsv", curves, tuple(curves[0]))
     write_tsv(output / "out_of_fold_predictions.tsv", predictions, tuple(predictions[0]))
-    summary = {}
-    for metric in METRICS:
-        values = [run["test"][metric] for run in runs]
-        summary[metric] = {"mean": mean(values), "standard_error": stdev(values) / sqrt(len(values))}
+    summary = summarize_metrics([run["test"] for run in runs])
     return {"folds": runs, "summary": summary}
 
 

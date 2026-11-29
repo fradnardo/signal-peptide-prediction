@@ -144,10 +144,34 @@ and standard error.
 curves, test predictions, metrics, and a plot of the threshold choice for
 the first run. Use `--output-dir` with a new directory to rerun.
 
-## Planned methods
+## Support Vector Machine
 
-- Support Vector Machine
-- optional additional predictive approaches
+```sh
+.venv/bin/python scripts/cross_validate_svm.py
+```
+
+The SVM uses 20 N-terminal amino-acid frequencies and two hydropathy
+features. In each training split, the median signal peptide length sets the
+composition window. A Random Forest ranks the features, and a scaler
+standardizes the selected columns before fitting the RBF SVM.
+
+Nested cross-validation selects `k`, `C`, and `gamma` by mean MCC on four
+inner validation folds. The best configuration is refitted and evaluated
+on the held-out outer fold. `data/processed/models/svm_cv/cross_validation.json`
+records the settings and metrics for each outer fold.
+
+## Independent benchmark
+
+```sh
+.venv/bin/python scripts/evaluate_benchmark.py
+```
+
+The benchmark command chooses the von Heijne threshold by maximal F1 on
+out-of-fold training scores and selects the SVM settings by mean validation
+MCC on the training folds. It refits both models on the full training set
+before evaluating the same held-out proteins. It writes a JSON report and
+paired predictions to `data/processed/models/benchmark/`. Use `--output-dir`
+with a new directory to rerun either command.
 
 ## Repository structure
 
