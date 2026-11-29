@@ -5,34 +5,31 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from .prepare_data import write_tsv
+from .prepare_data import FOLD_COUNT, write_tsv
 from .select_features import select_features
 from .train_svm import evaluate_svm, fit_svm
-from .train_von_heijne import evaluate_test, fit_training_matrix, threshold_curve
+from .train_von_heijne import evaluate_test, fit_training_matrix, validation_curve
 from .training_data import load_benchmark, load_training
-from .von_heijne import best_candidate
 
 
 def calibrate_von_heijne(folds):
-    scored, splits = [], []
-    for validation_fold, validation_proteins in sorted(folds.items()):
-        fit_folds = [fold for fold in folds if fold != validation_fold]
-        fit_proteins = [protein for fold in fit_folds for protein in folds[fold]]
-        matrix, _, window_count = fit_training_matrix(fit_proteins)
-        scored.extend(
-            (best_candidate(protein.sequence, matrix)[0], protein.positive)
-            for protein in validation_proteins
-        )
-        splits.append({
+    # Hold out the last training fold to fix the final threshold.
+    validation_fold = FOLD_COUNT
+    validation_proteins = folds[validation_fold]
+    fit_folds = [fold for fold in folds if fold != validation_fold]
+    fit_proteins = [protein for fold in fit_folds for protein in folds[fold]]
+    matrix, _, window_count = fit_training_matrix(fit_proteins)
+    _, best = validation_curve(validation_proteins, matrix)
+    return {
+        "splits": [{
             "fit_folds": fit_folds,
             "validation_fold": validation_fold,
             "matrix_windows": window_count,
             "validation_proteins": len(validation_proteins),
-        })
-
-    # Pool one score per training protein, computed with its own fold held out.
-    _, best = threshold_curve(scored)
-    return {"splits": splits, "scored_proteins": len(scored), "best": best}
+        }],
+        "scored_proteins": len(validation_proteins),
+        "best": best,
+    }
 
 
 def evaluate_benchmark(input_dir, output):
@@ -42,7 +39,7 @@ def evaluate_benchmark(input_dir, output):
     calibration = calibrate_von_heijne(folds)
     threshold = calibration["best"]["threshold"]
     matrix, _, window_count = fit_training_matrix(training)
-    print(f"von Heijne | training-only threshold {threshold:.6f}", flush=True)
+    print(f"von Heijne | fold {FOLD_COUNT} validation threshold {threshold:.6f}", flush=True)
 
     print("SVM | selecting k, C and gamma on the five training folds", flush=True)
     selection = select_features(folds, extend_grid=True)
@@ -76,7 +73,7 @@ def evaluate_benchmark(input_dir, output):
         "training": {
             "proteins": len(training),
             "von_heijne": {
-                "threshold_criterion": "Maximum pooled out-of-fold F1; ties choose the higher threshold",
+                "threshold_criterion": "Maximum F1 on the held-out training fold; ties choose the higher threshold",
                 "calibration": calibration,
                 "final_matrix_windows": window_count,
             },
